@@ -1,0 +1,11 @@
+# Created by 11Hopem
+# Copyright (c) 2026 11Hopem. All rights reserved.
+
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+logs/*.jsonl
+logs/*.log
+.DS_Store
