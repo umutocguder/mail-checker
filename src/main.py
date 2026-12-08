@@ -1,6 +1,7 @@
 # Created by 11Hopem
 # Copyright (c) 2026 11Hopem. All rights reserved.
 # Licensed under 11Hopem Proprietary License.
+# Hello from Mail Checker!
 
 """Main CLI entrypoint for the Mail Checker bot."""
 
