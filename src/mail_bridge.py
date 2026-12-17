@@ -8,10 +8,20 @@ import subprocess
 from dataclasses import dataclass
 from typing import Iterable, List
 
-from src.config import ALLOWED_PERSONAL_ACCOUNTS, EXCLUDED_ACCOUNTS
+from src.config import EXCLUDED_ACCOUNTS, is_excluded_account
 
 FIELD_SEP = "\x1f"
 RECORD_SEP = "\x1e"
+
+
+def _escape_applescript(text: str) -> str:
+    """Escape backslashes, quotes, and newlines for safe AppleScript string literals."""
+    return (
+        text.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", " ")
+        .replace("\n", " ")
+    )
 
 
 @dataclass(frozen=True)
@@ -62,8 +72,8 @@ def fetch_personal_inbox_messages(limit: int = 100) -> List[MailMessage]:
                     set msgBody to ""
                     try
                         set rawContent to (content of m) as text
-                        if (length of rawContent) > 400 then
-                            set msgBody to text 1 thru 400 of rawContent
+                        if (length of rawContent) > 6000 then
+                            set msgBody to text 1 thru 6000 of rawContent
                         else
                             set msgBody to rawContent
                         end if
@@ -92,7 +102,7 @@ def fetch_personal_inbox_messages(limit: int = 100) -> List[MailMessage]:
         except ValueError:
             continue
         account = parts[1].strip()
-        if account in EXCLUDED_ACCOUNTS or account not in ALLOWED_PERSONAL_ACCOUNTS:
+        if is_excluded_account(account):
             continue
         sender = parts[2].strip()
         subject = parts[3].strip()
@@ -112,11 +122,7 @@ def fetch_personal_inbox_messages(limit: int = 100) -> List[MailMessage]:
 
 def move_messages_to_trash(messages: Iterable[MailMessage]) -> int:
     """Move selected personal messages to Mail.app Trash."""
-    safe_ids: List[int] = []
-    for msg in messages:
-        if msg.account in EXCLUDED_ACCOUNTS or msg.account not in ALLOWED_PERSONAL_ACCOUNTS:
-            continue
-        safe_ids.append(msg.message_id)
+    safe_ids = [msg.message_id for msg in messages if not is_excluded_account(msg.account)]
 
     if not safe_ids:
         return 0
@@ -152,10 +158,72 @@ def move_messages_to_trash(messages: Iterable[MailMessage]) -> int:
         return 0
 
 
+def flag_messages_in_mail(messages: Iterable[MailMessage]) -> int:
+    """Flag actionable or acceptance personal messages in Mail.app."""
+    safe_ids = [msg.message_id for msg in messages if not is_excluded_account(msg.account)]
+    if not safe_ids:
+        return 0
+
+    id_list = ", ".join(str(mid) for mid in safe_ids)
+    excluded_list = ", ".join(f'"{acc}"' for acc in sorted(EXCLUDED_ACCOUNTS))
+
+    script = f'''
+    set targetIds to {{{id_list}}}
+    set excludedAccounts to {{{excluded_list}}}
+    set flaggedCount to 0
+    tell application "Mail"
+        repeat with targetId in targetIds
+            try
+                set matched to (every message of inbox whose id is (targetId as integer))
+                repeat with m in matched
+                    set accName to name of account of mailbox of m
+                    if excludedAccounts does not contain accName then
+                        set flagged status of m to true
+                        set flaggedCount to flaggedCount + 1
+                    end if
+                end repeat
+            end try
+        end repeat
+        return flaggedCount as text
+    end tell
+    '''
+
+    try:
+        output = _run_osascript(script)
+        return int(output)
+    except (subprocess.SubprocessError, ValueError):
+        return 0
+
+
+def create_reminder_for_message(msg: MailMessage, reasons: Iterable[str]) -> bool:
+    """Create a macOS Reminders item for an actionable email."""
+    if is_excluded_account(msg.account):
+        return False
+
+    title = _escape_applescript(f"[Mail Action] {msg.subject[:120]}")
+    reason_text = ", ".join(reasons)
+    notes = _escape_applescript(
+        f"Account: {msg.account} | From: {msg.sender} | Reasons: {reason_text} | Preview: {msg.body_preview[:200]}"
+    )
+
+    script = f'''
+    tell application "Reminders"
+        tell default list
+            make new reminder with properties {{name:"{title}", body:"{notes}"}}
+        end tell
+    end tell
+    '''
+    try:
+        _run_osascript(script)
+        return True
+    except subprocess.SubprocessError:
+        return False
+
+
 def send_macos_notification(title: str, message: str) -> None:
     """Display a non-blocking macOS notification banner."""
-    safe_title = title.replace('"', "'")
-    safe_msg = message.replace('"', "'")
+    safe_title = _escape_applescript(title)
+    safe_msg = _escape_applescript(message)
     try:
         _run_osascript(f'display notification "{safe_msg}" with title "{safe_title}"')
     except subprocess.SubprocessError:

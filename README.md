@@ -15,7 +15,7 @@
 ## Proje Künyesi
 - **Proje Dizini:** `/Users/umut/mycodespaces/mail-checker`
 - **GitHub (Private):** `https://github.com/umutocguder/mail-checker`
-- **Launchd Servisi:** `com.11hopem.mail-checker` (Her gün 08:30)
+- **Launchd Servisi:** `com.11hopem.mail-checker` (Hafta içi her gün 09:30)
 - **Geliştirici:** [11Hopem](https://11hopem.com)
 
 ## Komutlar

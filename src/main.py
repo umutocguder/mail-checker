@@ -9,16 +9,37 @@ import argparse
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Set, Tuple
 
 from src.classifier import ClassificationResult, classify_email
-from src.config import LOG_FILE
+from src.config import ACTION_LOG_FILE, LOG_FILE
 from src.mail_bridge import (
     MailMessage,
     fetch_personal_inbox_messages,
+    flag_messages_in_mail,
     move_messages_to_trash,
     send_macos_notification,
 )
+
+
+def load_processed_action_ids(log_path: Path) -> Set[int]:
+    """Load message IDs that already had automated actions applied."""
+    if not log_path.exists():
+        return set()
+
+    processed: Set[int] = set()
+    with log_path.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if entry.get("applied") is True and isinstance(entry.get("message_id"), int):
+                processed.add(entry["message_id"])
+    return processed
 
 
 def append_cleanup_log(
@@ -44,10 +65,11 @@ def append_cleanup_log(
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-def run_cleanup(limit: int = 100, apply: bool = False) -> Tuple[int, int, int]:
-    """Scan inbox messages, classify them, and optionally move promos to Trash."""
+def run_cleanup_with_actions(limit: int = 100, apply: bool = False) -> Tuple[int, int, int, int]:
+    """Scan inbox messages, trash promos/rejections, and act on acceptance/action emails."""
     messages = fetch_personal_inbox_messages(limit=limit)
     to_delete: List[Tuple[MailMessage, ClassificationResult]] = []
+    to_action: List[Tuple[MailMessage, ClassificationResult]] = []
     kept_count = 0
 
     for msg in messages:
@@ -59,6 +81,8 @@ def run_cleanup(limit: int = 100, apply: bool = False) -> Tuple[int, int, int]:
         )
         if result.action == "delete":
             to_delete.append((msg, result))
+        elif result.action == "action_required":
+            to_action.append((msg, result))
         else:
             kept_count += 1
 
@@ -69,13 +93,40 @@ def run_cleanup(limit: int = 100, apply: bool = False) -> Tuple[int, int, int]:
     for msg, result in to_delete:
         append_cleanup_log(LOG_FILE, msg, result, applied=apply)
 
+    processed_action_ids = load_processed_action_ids(ACTION_LOG_FILE)
+    pending_actions = [
+        (msg, result) for msg, result in to_action if msg.message_id not in processed_action_ids
+    ]
+
+    actioned_count = 0
+    if apply and pending_actions:
+        flag_messages_in_mail([item[0] for item in pending_actions])
+        for msg, result in pending_actions:
+            append_cleanup_log(ACTION_LOG_FILE, msg, result, applied=True)
+            actioned_count += 1
+    elif not apply:
+        for msg, result in pending_actions:
+            append_cleanup_log(ACTION_LOG_FILE, msg, result, applied=False)
+
     if apply and deleted_count > 0:
         send_macos_notification(
             "Mail Checker",
-            f"Moved {deleted_count} promotional emails to Trash ({kept_count} kept).",
+            f"Moved {deleted_count} promotional/rejection emails to Trash ({kept_count} kept).",
         )
 
-    return len(messages), len(to_delete), deleted_count
+    if apply and actioned_count > 0:
+        send_macos_notification(
+            "Mail Checker — Action Required",
+            f"Flagged {actioned_count} acceptance/action emails for your review.",
+        )
+
+    return len(messages), len(to_delete), deleted_count, actioned_count
+
+
+def run_cleanup(limit: int = 100, apply: bool = False) -> Tuple[int, int, int]:
+    """Backward-compatible wrapper returning (scanned, flagged_for_delete, deleted)."""
+    scanned, flagged, deleted, _ = run_cleanup_with_actions(limit=limit, apply=apply)
+    return scanned, flagged, deleted
 
 
 def main() -> None:
@@ -84,13 +135,13 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=100, help="Maximum inbox messages to scan")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Classify and log without deleting")
-    mode.add_argument("--apply", action="store_true", help="Move detected promo/junk mails to Trash")
+    mode.add_argument("--apply", action="store_true", help="Move detected promo/rejection mails to Trash and act on action-required mails")
     args = parser.parse_args()
 
     apply_mode = bool(args.apply)
-    scanned, flagged, deleted = run_cleanup(limit=args.limit, apply=apply_mode)
+    scanned, flagged, deleted, actioned = run_cleanup_with_actions(limit=args.limit, apply=apply_mode)
     mode_label = "APPLY" if apply_mode else "DRY-RUN"
-    print(f"[{mode_label}] Scanned={scanned} Flagged={flagged} Trashed={deleted}")
+    print(f"[{mode_label}] Scanned={scanned} Flagged={flagged} Trashed={deleted} Actioned={actioned}")
 
 
 if __name__ == "__main__":

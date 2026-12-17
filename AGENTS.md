@@ -4,8 +4,8 @@
 Automated macOS Apple Mail inbox cleaner that scans personal email accounts every morning, detects promotional/advertising/newsletter emails, and moves them to Trash while protecting critical messages (banking, OTPs, invoices, job/interview emails, official institutions).
 
 ## Strict Isolation Rule
-- **NEVER** scan, read, modify, or delete emails from the corporate account (`umut.ocguder@partner.intetra.com.tr`).
-- Only personal accounts (`umutocgdr@gmail.com`, `umutocgdr@hotmail.com`, `umutocgdris@gmail.com`, `umutocguder@gmail.com`, `iCloud`) are permitted.
+- **NEVER** scan, read, modify, or delete emails from the corporate account (`umut.ocguder@partner.intetra.com.tr`) or any `intetra.com.tr` account.
+- All other personal accounts connected in Apple `Mail.app` are permitted and scanned automatically.
 
 ## Language & Code Standards
 - 100% English source code, comments, logs, and tests.

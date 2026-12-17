@@ -4,19 +4,29 @@
 
 """Unit tests for Mail Checker classification, corporate isolation, and logging."""
 
+import io
 import json
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
 from src.classifier import classify_email
-from src.main import append_cleanup_log, run_cleanup
+from src.llm_classifier import classify_with_llm
+from src.main import append_cleanup_log, run_cleanup, run_cleanup_with_actions
 from src.mail_bridge import MailMessage
 
 
 class TestMailClassifier(unittest.TestCase):
     """Verify promotional detection and strict protection rules."""
+
+    def setUp(self) -> None:
+        self._llm_patcher = patch("src.classifier.classify_with_llm", return_value=None)
+        self._llm_patcher.start()
+
+    def tearDown(self) -> None:
+        self._llm_patcher.stop()
 
     def test_excludes_corporate_account_unconditionally(self) -> None:
         result = classify_email(
@@ -64,9 +74,95 @@ class TestMailClassifier(unittest.TestCase):
         )
         self.assertEqual(result.action, "keep")
 
+    def test_allows_any_new_personal_account(self) -> None:
+        result = classify_email(
+            account="yeni.kisisel@yahoo.com",
+            sender="promo@magaza.com",
+            subject="Büyük Kampanya %50 İndirim",
+            body_preview="unsubscribe",
+        )
+        self.assertEqual(result.action, "delete")
+
+    def test_deletes_turkish_and_english_rejection_emails(self) -> None:
+        tr_result = classify_email(
+            account="umutocgdr@gmail.com",
+            sender="hr@company.com",
+            subject="Başvurunuz Hakkında",
+            body_preview="Değerlendirme sonucunda başvurunuz olumsuz değerlendirilmiştir.",
+        )
+        en_result = classify_email(
+            account="umutocgdr@gmail.com",
+            sender="recruiting@techcorp.io",
+            subject="Update on your application",
+            body_preview="Unfortunately, we will not be moving forward with your candidacy.",
+        )
+        self.assertEqual(tr_result.action, "delete")
+        self.assertEqual(en_result.action, "delete")
+
+    def test_detects_acceptance_and_action_required_emails(self) -> None:
+        result = classify_email(
+            account="umutocgdr@gmail.com",
+            sender="talent@startup.io",
+            subject="Tebrikler! Mülakat Daveti",
+            body_preview="Uygun olduğunuz saati seçmek için lütfen onaylayın.",
+        )
+        self.assertEqual(result.action, "action_required")
+
+    def test_deletes_thank_you_for_applying_emails(self) -> None:
+        result = classify_email(
+            account="umutocgdr@gmail.com",
+            sender="no-reply@coinbase.com",
+            subject="Thank you for applying to Coinbase",
+            body_preview="We'll be reviewing your application shortly and will reach out on any next steps.",
+        )
+        self.assertEqual(result.action, "delete")
+
+    def test_deletes_transient_auth_token_code_emails(self) -> None:
+        result = classify_email(
+            account="umutocgdr@gmail.com",
+            sender="noreply@service.com",
+            subject="Your login code",
+            body_preview="Your authentication token code is 103159.",
+        )
+        self.assertEqual(result.action, "delete")
+
+    def test_deletes_kcs_it_style_rejection_email(self) -> None:
+        result = classify_email(
+            account="umutocgdr@gmail.com",
+            sender="recruitment@kcsit.pt",
+            subject="Application status",
+            body_preview="We want to thank you for your interest in joining KCS IT. Unfortunately, the process will not continue for the next phase.",
+        )
+        self.assertEqual(result.action, "delete")
+
+    def test_deletes_saas_product_promo_from_noreply_email_subdomain(self) -> None:
+        result = classify_email(
+            account="umutocgdris@gmail.com",
+            sender="ChatGPT <noreply@email.openai.com>",
+            subject="4 new image styles to try",
+            body_preview="Explore new creative styles in ChatGPT.",
+        )
+        self.assertEqual(result.action, "delete")
+
+    def test_deletes_general_reminder_emails(self) -> None:
+        result = classify_email(
+            account="umutocgdr@gmail.com",
+            sender="events@meetup.com",
+            subject="Hatırlatma: Yarınki etkinlik başlıyor",
+            body_preview="Etkinlik saati yaklaşıyor.",
+        )
+        self.assertEqual(result.action, "delete")
+
 
 class TestCleanupWorkflow(unittest.TestCase):
     """Verify dry-run, apply, and JSONL audit logging."""
+
+    def setUp(self) -> None:
+        self._llm_patcher = patch("src.classifier.classify_with_llm", return_value=None)
+        self._llm_patcher.start()
+
+    def tearDown(self) -> None:
+        self._llm_patcher.stop()
 
     def test_dry_run_does_not_trash_messages(self) -> None:
         sample = [
@@ -108,6 +204,88 @@ class TestCleanupWorkflow(unittest.TestCase):
                 self.assertEqual(deleted, 1)
                 mock_trash.assert_called_once()
                 mock_notify.assert_called_once()
+
+    def test_action_required_flags_and_deduplicates(self) -> None:
+        sample = [
+            MailMessage(301, "umutocgdr@gmail.com", "talent@startup.io", "Tebrikler! İş Teklifi", "Lütfen onaylayın."),
+            MailMessage(302, "umutocgdr@gmail.com", "hr@company.com", "Başvurunuz Hakkında", "Maalesef olumlu değil, sürecinize devam edemiyoruz."),
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_file = Path(tmpdir) / "cleanup.jsonl"
+            action_log = Path(tmpdir) / "action.jsonl"
+            with (
+                patch("src.main.fetch_personal_inbox_messages", return_value=sample),
+                patch("src.main.move_messages_to_trash", return_value=1) as mock_trash,
+                patch("src.main.flag_messages_in_mail", return_value=1) as mock_flag,
+                patch("src.main.send_macos_notification") as mock_notify,
+                patch("src.main.LOG_FILE", log_file),
+                patch("src.main.ACTION_LOG_FILE", action_log),
+            ):
+                scanned, flagged, deleted, actioned = run_cleanup_with_actions(limit=50, apply=True)
+                self.assertEqual((scanned, flagged, deleted, actioned), (2, 1, 1, 1))
+                mock_trash.assert_called_once()
+                mock_flag.assert_called_once()
+                self.assertEqual(mock_notify.call_count, 2)
+
+                # Second run (e.g. 10:00 AM) should not duplicate flag/notification for message 301
+                _, _, _, actioned_second = run_cleanup_with_actions(limit=50, apply=True)
+                self.assertEqual(actioned_second, 0)
+                self.assertEqual(mock_flag.call_count, 1)
+
+
+class TestLLMClassifier(unittest.TestCase):
+    """Verify full-context Ollama LLM classification and safe fallbacks."""
+
+    def test_corporate_account_never_calls_llm(self) -> None:
+        with patch("src.classifier.classify_with_llm") as mock_llm:
+            result = classify_email(
+                account="umut.ocguder@partner.intetra.com.tr",
+                sender="someone@company.com",
+                subject="Internal memo",
+                body_preview="Confidential",
+            )
+            self.assertEqual(result.action, "skip_excluded")
+            mock_llm.assert_not_called()
+
+    def test_llm_classification_parses_valid_ollama_json(self) -> None:
+        fake_response = json.dumps(
+            {
+                "response": json.dumps(
+                    {
+                        "action": "delete",
+                        "category": "rejection",
+                        "reason": "Candidate was not selected for the next phase.",
+                    }
+                )
+            }
+        ).encode("utf-8")
+
+        class _FakeHTTPResp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        with patch("urllib.request.urlopen", return_value=_FakeHTTPResp(fake_response)):
+            decision = classify_with_llm(
+                sender="hr@example.com",
+                subject="Update",
+                body="We decided not to proceed.",
+            )
+        self.assertEqual(
+            decision,
+            ("delete", "rejection", "Candidate was not selected for the next phase."),
+        )
+
+    def test_llm_returns_none_when_ollama_unreachable(self) -> None:
+        with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("offline")):
+            decision = classify_with_llm(
+                sender="hr@example.com",
+                subject="Update",
+                body="Hello",
+            )
+        self.assertIsNone(decision)
 
 
 if __name__ == "__main__":
