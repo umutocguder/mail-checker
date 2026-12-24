@@ -31,7 +31,7 @@ def is_excluded_account(account: str) -> bool:
     return any(domain in normalized for domain in EXCLUDED_ACCOUNT_DOMAINS)
 
 
-# Critical security alerts, financial, official, and delivery keywords (never deleted)
+# Critical security alerts, financial, shipping, and official keywords (never deleted)
 CRITICAL_PROTECTED_KEYWORDS = (
     "şifre sıfırlama",
     "password reset",
@@ -51,6 +51,19 @@ CRITICAL_PROTECTED_KEYWORDS = (
     "uyap",
     "e-devlet",
     "vergi",
+)
+
+# App Store / TestFlight build & version release notifications (moved to Trash)
+TRANSIENT_APP_RELEASE_PATTERNS = (
+    "is now available to test",
+    "available to test",
+    "testflight",
+    "new version available",
+    "ready for distribution",
+    "ready for sale",
+    "processing complete",
+    "yeni sürüm",
+    "yayına girdi",
 )
 
 # Short-lived OTP / authentication token code emails (moved to Trash)

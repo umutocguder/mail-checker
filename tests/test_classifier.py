@@ -153,6 +153,24 @@ class TestMailClassifier(unittest.TestCase):
         )
         self.assertEqual(result.action, "delete")
 
+    def test_protects_cargo_and_delivery_emails(self) -> None:
+        result = classify_email(
+            account="umutocgdr@gmail.com",
+            sender="kargo@trendyol.com",
+            subject="Kargonuz yola çıktı",
+            body_preview="Teslimat kodunuz aşağıdadır.",
+        )
+        self.assertEqual(result.action, "keep")
+
+    def test_deletes_app_store_and_testflight_release_emails(self) -> None:
+        result = classify_email(
+            account="umutocgdr@gmail.com",
+            sender="PTT via TestFlight <testflight_no_reply@email.apple.com>",
+            subject="HGS 2.0 1.0.9 (15) for iOS is now available to test.",
+            body_preview="Open TestFlight to install the new build.",
+        )
+        self.assertEqual(result.action, "delete")
+
 
 class TestCleanupWorkflow(unittest.TestCase):
     """Verify dry-run, apply, and JSONL audit logging."""
@@ -205,7 +223,7 @@ class TestCleanupWorkflow(unittest.TestCase):
                 mock_trash.assert_called_once()
                 mock_notify.assert_called_once()
 
-    def test_action_required_flags_and_deduplicates(self) -> None:
+    def test_action_required_adds_calendar_event_and_deduplicates(self) -> None:
         sample = [
             MailMessage(301, "umutocgdr@gmail.com", "talent@startup.io", "Tebrikler! İş Teklifi", "Lütfen onaylayın."),
             MailMessage(302, "umutocgdr@gmail.com", "hr@company.com", "Başvurunuz Hakkında", "Maalesef olumlu değil, sürecinize devam edemiyoruz."),
@@ -216,7 +234,7 @@ class TestCleanupWorkflow(unittest.TestCase):
             with (
                 patch("src.main.fetch_personal_inbox_messages", return_value=sample),
                 patch("src.main.move_messages_to_trash", return_value=1) as mock_trash,
-                patch("src.main.flag_messages_in_mail", return_value=1) as mock_flag,
+                patch("src.main.create_calendar_event_for_message", return_value=True) as mock_cal,
                 patch("src.main.send_macos_notification") as mock_notify,
                 patch("src.main.LOG_FILE", log_file),
                 patch("src.main.ACTION_LOG_FILE", action_log),
@@ -224,13 +242,13 @@ class TestCleanupWorkflow(unittest.TestCase):
                 scanned, flagged, deleted, actioned = run_cleanup_with_actions(limit=50, apply=True)
                 self.assertEqual((scanned, flagged, deleted, actioned), (2, 1, 1, 1))
                 mock_trash.assert_called_once()
-                mock_flag.assert_called_once()
+                mock_cal.assert_called_once()
                 self.assertEqual(mock_notify.call_count, 2)
 
-                # Second run (e.g. 10:00 AM) should not duplicate flag/notification for message 301
+                # Second run should not duplicate Calendar event for message 301
                 _, _, _, actioned_second = run_cleanup_with_actions(limit=50, apply=True)
                 self.assertEqual(actioned_second, 0)
-                self.assertEqual(mock_flag.call_count, 1)
+                self.assertEqual(mock_cal.call_count, 1)
 
 
 class TestLLMClassifier(unittest.TestCase):

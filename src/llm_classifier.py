@@ -25,13 +25,14 @@ Classification rules:
    - Promotional, advertising, marketing, newsletter, or SaaS/AI product feature announcements (e.g. ChatGPT new features, store discounts, campaigns).
    - Job application rejection (any phrasing in Turkish or English telling the candidate they will not move forward).
    - "Thank you for applying" / "Application received" confirmation emails that require NO action from the user.
-   - Short-lived one-time authentication / verification / OTP / login token codes (e.g. "Your authentication token code is 103159").
+   - Short-lived one-time authentication / verification / OTP / login token codes (e.g. "Your authentication token code is 103159", "tek kullanımlık şifre").
+   - App Store / TestFlight / CI new build or version release notifications (e.g. "is now available to test", "TestFlight", "yeni sürüm çıktı", "build ready for distribution").
    - General reminder emails (webinar, event, calendar, newsletter reminders) that are NOT critical invoices, legal notices, or job interviews.
 2. "action_required" — choose when the email genuinely requires the user's concrete action or is a positive career milestone:
    - Job offer, acceptance, congratulations, interview invitation, scheduling a call, or an assessment/form/survey/contract the user must complete.
 3. "keep" — choose when:
    - It is personal correspondence from a real person or recruiter discussing an active opportunity.
-   - It is a bank notice, invoice, receipt, tax/gov/legal notice, shipping/delivery update, password reset, or security alert.
+   - It is a bank notice, invoice, receipt, tax/gov/legal notice, shipping/cargo/delivery update, password reset, or security alert.
    - You are unsure, the context is ambiguous, or the email might be useful to the user. WHEN IN DOUBT, ALWAYS CHOOSE "keep"."""
 
 

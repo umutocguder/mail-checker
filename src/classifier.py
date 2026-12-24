@@ -18,6 +18,7 @@ from src.config import (
     PROTECTED_SENDER_DOMAINS,
     REJECTION_PATTERNS,
     REMINDER_PATTERNS,
+    TRANSIENT_APP_RELEASE_PATTERNS,
     TRANSIENT_AUTH_CODE_PATTERNS,
     is_excluded_account,
 )
@@ -56,7 +57,7 @@ def classify_email(
     combined = f"{subject_l} {body_l}"
 
     for domain in PROTECTED_SENDER_DOMAINS:
-        if domain in sender_l:
+        if domain in sender_l and "testflight" not in sender_l:
             return ClassificationResult(
                 action="keep",
                 score=-10,
@@ -92,6 +93,18 @@ def classify_email(
             action="delete",
             score=5,
             reasons=auth_code_reasons,
+        )
+
+    app_release_reasons = [
+        f"transient_app_release:{pattern}"
+        for pattern in TRANSIENT_APP_RELEASE_PATTERNS
+        if pattern in combined
+    ]
+    if app_release_reasons:
+        return ClassificationResult(
+            action="delete",
+            score=5,
+            reasons=app_release_reasons,
         )
 
     action_reasons = [

@@ -15,8 +15,8 @@ from src.classifier import ClassificationResult, classify_email
 from src.config import ACTION_LOG_FILE, LOG_FILE
 from src.mail_bridge import (
     MailMessage,
+    create_calendar_event_for_message,
     fetch_personal_inbox_messages,
-    flag_messages_in_mail,
     move_messages_to_trash,
     send_macos_notification,
 )
@@ -100,10 +100,10 @@ def run_cleanup_with_actions(limit: int = 100, apply: bool = False) -> Tuple[int
 
     actioned_count = 0
     if apply and pending_actions:
-        flag_messages_in_mail([item[0] for item in pending_actions])
-        for msg, result in pending_actions:
-            append_cleanup_log(ACTION_LOG_FILE, msg, result, applied=True)
-            actioned_count += 1
+        for idx, (msg, result) in enumerate(pending_actions):
+            if create_calendar_event_for_message(msg, result.reasons, offset_minutes=15 * (idx + 1)):
+                append_cleanup_log(ACTION_LOG_FILE, msg, result, applied=True)
+                actioned_count += 1
     elif not apply:
         for msg, result in pending_actions:
             append_cleanup_log(ACTION_LOG_FILE, msg, result, applied=False)
@@ -111,13 +111,13 @@ def run_cleanup_with_actions(limit: int = 100, apply: bool = False) -> Tuple[int
     if apply and deleted_count > 0:
         send_macos_notification(
             "Mail Checker",
-            f"Moved {deleted_count} promotional/rejection emails to Trash ({kept_count} kept).",
+            f"Moved {deleted_count} emails to Trash ({kept_count} kept).",
         )
 
     if apply and actioned_count > 0:
         send_macos_notification(
             "Mail Checker — Action Required",
-            f"Flagged {actioned_count} acceptance/action emails for your review.",
+            f"Added 15-min Calendar event(s) for {actioned_count} action-required email(s).",
         )
 
     return len(messages), len(to_delete), deleted_count, actioned_count
